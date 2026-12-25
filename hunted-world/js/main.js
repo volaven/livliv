@@ -9,6 +9,7 @@ import { EncounterStage } from './encounter.js';
 import { ShowcaseStage } from './showcase.js';
 import { UI } from './ui.js';
 import { damp, clamp } from './fx.js';
+import { creatureGeometryStats } from './creatures.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -344,7 +345,7 @@ function start(hot) {
   if (window.claude && window.claude.hot && window.claude.hot.snapshot) {
     window.claude.hot.snapshot(() => ({ save: state.data }));
   }
-  window.__hw = { state, world, enc, engine, ui, input, showcase, engage, get screen() { return screen; } };
+  window.__hw = { state, world, enc, engine, ui, input, showcase, engage, monsterStats: creatureGeometryStats, get screen() { return screen; } };
 }
 
 const hotApi = window.claude && window.claude.hot;

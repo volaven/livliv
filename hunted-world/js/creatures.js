@@ -1,7 +1,12 @@
 // 포식체 7종의 3D 모델. 외부 모델 파일 없이 기본 도형을 조립하고, 매 프레임 관절을 움직입니다.
 // 모든 개체는 +Z를 정면으로 봅니다. update(t, a)의 a는 { aggro, exposed, swing, flinch, walk, subdued } (0..1).
+//
+// 용량 원칙: 몬스터는 three.js 도형과 셰이더로만 만듭니다. 이미지·모델 파일을 쓰지 않습니다.
+// 형상 데이터는 아래 GEO(기본 도형 13개)와 TUBES(곡선 관 캐시)에 한 번만 만들어 두고,
+// 몇 마리를 소환하든 모든 개체가 같은 버퍼를 함께 씁니다. 개체마다 새로 만드는 것은 재질뿐입니다.
+// 새 종을 추가할 때도 빌더 안에서 new THREE.*Geometry를 부르지 말고 GEO와 tube()만 쓰세요.
 import { SPECIES } from './data.js';
-import { creatureMaterials, SHARED, NOISE } from './fx.js';
+import { creatureMaterials, NOISE } from './fx.js';
 
 const THREE = window.THREE;
 const V3 = THREE.Vector3;
@@ -54,6 +59,29 @@ function taperedTube(points, r0, r1, sides = 5, segs = 10) {
     }
   }
   return geo;
+}
+
+// 관 형상은 처음 한 번만 만들어 캐시합니다. 좌우 대칭 쌍은 같은 형상을 x축으로 뒤집어 씁니다.
+const TUBES = new Map();
+function tube(mat, points, r0, r1, sides, segs, mirror = false) {
+  const key = `${points.join(';')}|${r0}|${r1}|${sides}|${segs}`;
+  let geo = TUBES.get(key);
+  if (!geo) { geo = taperedTube(points, r0, r1, sides, segs); TUBES.set(key, geo); }
+  const m = new THREE.Mesh(geo, mat);
+  if (mirror) m.scale.x = -1;
+  return m;
+}
+
+// 지금 메모리에 올라 있는 몬스터 형상의 총량 (개발용 점검)
+export function creatureGeometryStats() {
+  const all = [...Object.values(GEO), ...TUBES.values()];
+  let vertices = 0, bytes = 0;
+  for (const g of all) {
+    vertices += g.attributes.position.count;
+    for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
+    if (g.index) bytes += g.index.array.byteLength;
+  }
+  return { geometries: all.length, vertices, bytes };
 }
 
 // 위아래가 뾰족한 육각 결정
@@ -525,9 +553,10 @@ function buildApex(m) {
     head.add(lid); return { lid, sy };
   });
   for (const sx of [-1, 1]) {
-    head.add(new THREE.Mesh(taperedTube([[sx * 0.5, 0.55, 0], [sx * 1.15, 0.95, -0.25], [sx * 1.42, 1.75, 0.0], [sx * 1.0, 2.5, 0.5]], 0.17, 0.012, 5, 12), m.body));
-    head.add(new THREE.Mesh(taperedTube([[sx * 0.6, 0.2, 0.1], [sx * 1.05, 0.25, 0.05], [sx * 1.3, 0.7, 0.2]], 0.09, 0.01, 4, 7), m.body));
-    head.add(new THREE.Mesh(taperedTube([[sx * 0.55, -0.35, 0.25], [sx * 0.92, -0.62, 0.55], [sx * 0.8, -0.3, 1.0]], 0.1, 0.01, 4, 8), m.body));
+    const flip = sx < 0;
+    head.add(tube(m.body, [[0.5, 0.55, 0], [1.15, 0.95, -0.25], [1.42, 1.75, 0.0], [1.0, 2.5, 0.5]], 0.17, 0.012, 5, 12, flip));
+    head.add(tube(m.body, [[0.6, 0.2, 0.1], [1.05, 0.25, 0.05], [1.3, 0.7, 0.2]], 0.09, 0.01, 4, 7, flip));
+    head.add(tube(m.body, [[0.55, -0.35, 0.25], [0.92, -0.62, 0.55], [0.8, -0.3, 1.0]], 0.1, 0.01, 4, 8, flip));
     for (let i = 0; i < 3; i++) head.add(mesh(GEO.spike, m.glow, { s: [0.035, 0.22, 0.035], p: [sx * (0.1 + i * 0.13), -0.62 + i * 0.03, 0.56 - i * 0.07], r: [PI, 0, 0] }));
   }
   const jaw = group([0, -0.62, 0.15]);
@@ -543,7 +572,7 @@ function buildApex(m) {
   for (let i = 0; i < 5; i++) for (const sx of [-1, 1]) {
     const y = 0.42 - i * 0.24, sc = 1 - i * 0.1;
     const pv = group([0, y, -0.28]);
-    pv.add(new THREE.Mesh(taperedTube([[0, 0, 0], [sx * 0.55 * sc, -0.05, 0.12], [sx * 0.66 * sc, -0.2, 0.5], [sx * 0.3 * sc, -0.3, 0.8]], 0.06, 0.012, 4, 8), m.body));
+    pv.add(tube(m.body, [[0, 0, 0], [0.55 * sc, -0.05, 0.12], [0.66 * sc, -0.2, 0.5], [0.3 * sc, -0.3, 0.8]], 0.06, 0.012, 4, 8, sx < 0));
     chest.add(pv); ribs.push({ pv, sx });
   }
   const spine = [];
@@ -576,7 +605,7 @@ function buildApex(m) {
   }
   root.add(shards);
   return {
-    root, cores: [{ node: eye, r: 0.34 }, { node: core, r: 0.32 }], center: new V3(0, 0, 0),
+    root, cores: [{ node: eye, r: 0.34 }, { node: core, r: 0.32 }], center: new V3(0, 0, 0), mats: [corona.material],
     update(t, a) {
       const open = Math.max(a.exposed, a.aggro * 0.55, a.swing > 0.05 ? 0.7 : 0);
       for (const l of lids) l.lid.position.y = 0.12 + l.sy * (0.09 + open * 0.28);
@@ -601,7 +630,6 @@ function buildApex(m) {
 
 const BUILDERS = { wisp: buildWisp, hound: buildHound, lurker: buildLurker, spire: buildSpire, reaver: buildReaver, seraph: buildSeraph, apex: buildApex };
 
-const _tmp = new V3();
 
 export class Creature {
   constructor(id) {
@@ -640,9 +668,10 @@ export class Creature {
   // 높이(머리 위 이름표 위치 계산용)
   topY() { return (this.grounded ? { hound: 1.25, reaver: 2.5 }[this.id] : { apex: 3.0, seraph: 1.5, spire: 1.3, lurker: 0.85, wisp: 0.9 }[this.id]) * this.spec.size; }
 
+  // 형상은 모든 개체가 공유하므로 해제하지 않습니다. 개체마다 따로 만든 재질만 해제합니다.
   dispose() {
     this.mats.body.dispose(); this.mats.core.dispose(); this.mats.glow.dispose();
+    for (const m of this.rig.mats || []) m.dispose();
   }
 }
 
-export { _tmp, SHARED };
